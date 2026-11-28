@@ -10,8 +10,9 @@ bottom as:
 5. the loot window handling (`HandleLoot`, `TryClose`)
 6. the Auto Loot setting (`SyncAutoLootCVar`) and conflict warning
 7. the settings window
-8. slash commands
-9. the event frame
+8. the destroy queue and its button
+9. slash commands
+10. the event frame
 
 ## Localization
 
@@ -35,7 +36,7 @@ The TOC carries an English `## Notes` and a Russian `## Notes-ruRU`. The addon l
 | `PLAYER_LOGIN` | `SyncAutoLootCVar(true)`, then `WarnConflicts()`. The warning covers EllesmereUI Quick Loot, and the old LootSieve addon still being loaded. |
 | `LOOT_READY` | `HandleLoot(autoLoot)`. |
 | `LOOT_OPENED` | `HandleLoot(autoLoot)` (no-op if already handled), set `opened`, `TryClose()`. |
-| `LOOT_SLOT_CLEARED` | If the slot was one we asked for, decrement `npending`, then `TryClose()`. |
+| `LOOT_SLOT_CLEARED` | If the slot was one we asked for, decrement `npending`; if it was junk taken in destroy mode, queue it (`Doom`); then `TryClose()`. |
 | `LOOT_CLOSED` | Reset per-window state: `handled`, `managing`, `opened`, `pending`, `npending`. |
 
 Both `LOOT_READY` and `LOOT_OPENED` call `HandleLoot`, guarded by `handled`, so the filter runs
@@ -51,11 +52,14 @@ exactly once per window whichever event arrives first.
    - Shift is down;
    - Ctrl is down.
 2. Clears `pending` and `roomCache`, then runs `Decide(slot)` on every slot.
-   - `true`: the slot is added to `pending` and counted in `npending`.
-   - `false`: the item's link is added to the skipped list.
+   - `true`: the slot is added to `pending` as `true` and counted in `npending`.
+   - `false` with `destroy` on: the slot is added to `pending` as a record (`id`, `count`, `label`,
+     `quality`) and counted in `npending`.
+   - `false` with `destroy` off: the item's link is added to the skipped list.
    - `nil`: the slot is ignored silently.
-3. Calls `LootSlot` for each pending slot, **highest index first**, synchronously.
-4. Prints the skipped list if `report` is on.
+3. Calls `LootSlot` for each wanted slot, **highest index first**, synchronously; then, in a
+   second pass, the same for each junk record. With nearly full bags the room goes to wanted loot.
+4. Prints the skipped list if `report` is on. In destroy mode it is empty: nothing is left.
 5. Calls `TryClose()`.
 
 `TryClose()` calls `CloseLoot()` only when all of these hold:
@@ -92,10 +96,14 @@ The first matching rule wins:
 | 10 | `db.mats` and class Tradegoods (7), Recipe (9), Gem (3) or Reagent (5) | take |
 | 11 | `db.useValue` and the vendor price is unknown (item not cached) | take (safe default) |
 | 12 | `db.useValue` and vendor price per unit `>= db.unitPrice` | take |
-| 13 | `db.stack` and `StackRoom(itemID) >= quantity` | take; the room is reduced by `quantity` |
+| 13 | `db.stack`, the item is not in the destroy queue, and `StackRoom(itemID) >= quantity` | take; the room is reduced by `quantity` |
 | 14 | otherwise | leave |
 
 Class IDs come from `Enum.ItemClass`, with the numeric fallbacks above.
+
+"Leave" returns `false, label, quantity, itemID, quality`; destroy mode needs the last two. An item
+waiting in the destroy queue skips the stack rule: its stack in the bags is junk, and the next drop
+of it would otherwise be taken as wanted and leave a tail that is never destroyed.
 
 `MAGE_SCROLLS` maps the item IDs of the 17 unidentified mage scrolls ("Scroll: CWAL" and the like) to
 their English names. 13 reuse Season of Discovery IDs (211xxx, 213xxx); 4 are Forever-only
@@ -125,6 +133,33 @@ Vendor price is field 11 of `C_Item.GetItemInfo`. Maximum stack size is field 8.
 
 An item is taken only when its **whole** quantity fits. Partial overflow would need a new slot, so
 it is left.
+
+## Destroy queue and button
+
+A corpse can be skinned only once it is empty. With `db.destroy` on, junk is taken too and queued
+for destruction. The client allows `DeleteCursorItem()` only on a hardware event, one call per key
+press or click, and never from `/run` or macros, so destruction waits for a click on a button.
+
+- **Queue:** `doomed`, a local array of records `{ id, count, label }`, oldest first. It is not
+  saved: after `/reload` it is empty and the items stay in the bags.
+- **What gets queued:** a junk slot is queued by `Doom()` only after its `LOOT_SLOT_CLEARED`, and
+  only with an item ID and `quality <= MAX_DESTROY_QUALITY` (1, common). Green and better junk is
+  taken and stays in the bags. A slot that never clears (full bags) is never queued. Records of the
+  same item add up their counts.
+- **Button:** built on the first queue entry by `BuildDestroyButton()`: `UIPanelButtonTemplate`, no
+  global name, parented to `UIParent`. `UpdateDestroyButton()` shows it with the first record
+  ("Destroy [item]×N") while the queue is not empty and hides it otherwise. It can be dragged; the
+  place is saved in `db.destroyPos` as `{ point, relativePoint, x, y }`.
+- **Left-click (`DestroyNext()`):** finds the smallest stack of the first record's item in bags
+  `0 .. LAST_BAG`. If none is left, the record is dropped. Otherwise it clears the cursor, picks the
+  whole stack up (`C_Container.PickupContainerItem`) when it is not larger than the record, or
+  splits off exactly the record's count (`C_Container.SplitContainerItem`), checks with
+  `GetCursorInfo()` that the item on the cursor is that item, then calls `DeleteCursorItem()` once
+  and lowers the record by the amount destroyed. Any other item on the cursor is put back with
+  `ClearCursor()` and nothing is destroyed.
+- **Right-click:** drops the first record; the item stays in the bags.
+- **Switching the check box off** empties the queue and hides the button, so the addon behaves as
+  without the mode.
 
 ## Auto Loot setting
 
@@ -158,6 +193,8 @@ or toggle. Re-checking on `CVAR_UPDATE` is an open idea.
 | `stack` | boolean | `true` | take items that fit existing partial stacks |
 | `close` | boolean | `true` | close the loot window when done |
 | `report` | boolean | `true` | print skipped items in chat |
+| `destroy` | boolean | `false` | take junk too and queue grey and white junk for the destroy button |
+| `destroyPos` | table / nil | nil | destroy button position `{ point, relativePoint, x, y }`; set on drag |
 | `always` | table `itemID → link` | `{}` | always take |
 | `never` | table `itemID → link` | `{}` | never take |
 | `turnedOffAutoLoot` | boolean / nil | nil | we switched `autoLootDefault` off and owe a restore |
@@ -216,13 +253,16 @@ After every successful command the window is refreshed.
 - **Loot and items:** loot slots, item info and bag contents are plain tables that the cases fill
   (`SLOTS`, `ITEMS`, `BAGS`).
 - **Side effects:** `LootSlot`, `CloseLoot`, `SetCVar` and chat output are appended to `LOG`.
+- **Cursor:** `PickupContainerItem` and `SplitContainerItem` put a bag item on `CURSOR` and log
+  `PICKUP`/`SPLIT`; `DeleteCursorItem` logs `DELETE` and removes the amount from `BAGS`.
+  `PICKUP_GIVES_ITEM` puts a different item on the cursor.
 - **Frames:** generic mocks that accept any method call. `CreateFrame` raises an error for any
   template other than `BackdropTemplate`, `UIPanelButtonTemplate` and `UIPanelCloseButton`, the ones
   verified on the WoW Forever client. `SetBackdrop` errors unless the frame used `BackdropTemplate`.
 
 `GetLocale()` returns the `LOCALE` global, `"ruRU"` by default.
 
-`tests/cases.lua` loads the addon once and runs 81 checks in order; only the last section loads it
+`tests/cases.lua` loads the addon once and runs 105 checks in order; only the last section loads it
 again, as an English client. They cover:
 
 - saved-variable migration
@@ -238,6 +278,10 @@ again, as an English client. They cover:
   any class
 - every control in the settings window
 - the slash commands
+- destroy mode: every slot but a locked one taken, wanted first; junk queued only after its slot
+  clears and only grey or white; one record per item; a queued item skips stack fill; the button
+  splits or picks up, destroys once per click, drops a missing item, refuses a wrong cursor item,
+  right-click, drag position; Shift and Ctrl; switching the mode off
 - the locale table: read from the source file, every `L["..."]` key must have an `RU` entry, every
   `RU` entry must be used, and no Cyrillic may appear outside `RU`
 - an English client (`LOCALE = "enUS"`): the login notice and the status line

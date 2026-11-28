@@ -2,6 +2,19 @@
 
 All notable changes to LootFilter Forever. Versions follow the `## Version` line in `LootFilterForever/LootFilterForever.toc`.
 
+## [1.5.0] - 2026-11-29
+
+### Added
+- For skinners: a corpse can be skinned only once nothing is left on it. Turn on the new check box
+  *Empty the corpse, destroy junk with a button* (under *Loot window*, off by default) and the
+  filter takes everything. The grey and white items it would have left go to a button on the
+  screen: left-click destroys one stack, right-click keeps the item, drag moves the button.
+- The game lets an addon destroy an item only on a click, one item stack per click, so junk cannot
+  be destroyed by itself.
+- The button destroys only as many as the addon took as junk: a stack you already carried is split,
+  not destroyed whole. Green and better items the filter would leave are taken and stay in the
+  bags. After `/reload` the button is empty and the items stay in the bags.
+
 ## [1.4.0] - 2026-11-23
 
 ### Added

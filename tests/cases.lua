@@ -49,6 +49,7 @@ check(LootFilterForeverDB.mats == false, "existing preference kept")
 check(LootFilterForeverDB.stack == true and LootFilterForeverDB.useValue == true and LootFilterForeverDB.close == true, "new keys get defaults")
 check(LootFilterForeverDB.mageScrolls == true, "mageScrolls defaults to on")
 check(LootFilterForeverDB.waylaidCrates == true, "waylaidCrates defaults to on")
+check(LootFilterForeverDB.destroy == false, "destroy defaults to off")
 check(#SETTINGS_PAGES == 1 and SETTINGS_PAGES[1].name == "LootFilter Forever", "Blizzard Settings page registered")
 LootFilterForeverDB.mats = true
 
@@ -203,12 +204,12 @@ for _, f in ipairs(CREATED) do
     if f._kind == "Button" and f._scripts.OnClick then buttons[#buttons + 1] = f end
     if f._kind == "EditBox" then boxes[#boxes + 1] = f end
 end
-check(#buttons == 15 and #boxes == 3, "15 clickable controls and 3 price boxes")
+check(#buttons == 16 and #boxes == 3, "16 clickable controls and 3 price boxes")
 -- buttons[1] is the Blizzard Settings page button, created at ADDON_LOADED.
 local B = { page = buttons[1], enabled = buttons[2],
             q = { [0] = buttons[3], buttons[4], buttons[5], buttons[6], buttons[7] },
             useValue = buttons[8], mats = buttons[9], mageScrolls = buttons[10], waylaidCrates = buttons[11],
-            stack = buttons[12], close = buttons[13], report = buttons[14], clear = buttons[15] }
+            stack = buttons[12], close = buttons[13], report = buttons[14], destroy = buttons[15], clear = buttons[16] }
 check(boxes[1]._text == "0" and boxes[2]._text == "10" and boxes[3]._text == "0", "price shows 0g 10s 0c")
 check(B.mageScrolls._alpha == 1, "mage scrolls check box is bright for a mage")
 PLAYER_CLASS = "WARRIOR"; B.mats:Click(); B.mats:Click()
@@ -220,6 +221,8 @@ for _, key in ipairs({ "useValue", "mats", "mageScrolls", "waylaidCrates", "stac
     B[key]:Click(); local off = LootFilterForeverDB[key] == false
     B[key]:Click(); check(off and LootFilterForeverDB[key] == true, "checkbox toggles " .. key)
 end
+B.destroy:Click(); local destroyOn = LootFilterForeverDB.destroy == true
+B.destroy:Click(); check(destroyOn and LootFilterForeverDB.destroy == false, "checkbox toggles destroy")
 boxes[1]:SetText("1"); boxes[2]:SetText("5"); boxes[3]:SetText("7"); boxes[1]:SetFocus(); boxes[1]:ClearFocus()
 check(LootFilterForeverDB.unitPrice == 10507, "1g 5s 7c commits as 10507 copper")
 boxes[2]:SetText("150"); boxes[2]:SetFocus(); boxes[2]:ClearFocus()
@@ -269,6 +272,105 @@ check(count("LOOT") == 0, "disabled: nothing looted")
 closeLoot()
 SlashCmdList.LOOTFILTERFOREVER("on")
 check(CVARS.autoLootDefault == "0", "on turns game auto loot off again")
+
+-------------------------------------------------------------------------------
+section("destroy mode: the corpse is emptied, junk is queued once its slot clears")
+LootFilterForeverDB.destroy, LootFilterForeverDB.minQuality, LootFilterForeverDB.unitPrice = true, 3, 1000
+LootFilterForeverDB.never[103] = "Linen Cloth"
+BAGS = {}
+local createdBeforeDestroy = #CREATED
+local function destroyButton()
+    for i = createdBeforeDestroy + 1, #CREATED do
+        if CREATED[i]._kind == "Button" then return CREATED[i] end
+    end
+end
+local function lootOrder()
+    local slots = {}
+    for _, l in ipairs(LOG) do if l:find("^LOOT ") then slots[#slots + 1] = l:sub(6) end end
+    return table.concat(slots, " ")
+end
+corpse({
+    { type = 1, id = 105, name = "Ornate Goblet", q = 0 },
+    { type = 1, id = 101, name = "Broken Fang", q = 0, qty = 2 },
+    { type = 1, id = 102, name = "Green Bracers", q = 2 },
+    { type = 1, id = 103, name = "Linen Cloth", q = 1, qty = 3 },
+    { type = 1, id = 106, name = "Locked Thing", q = 3, locked = true },
+    { type = 2 },
+})
+loot()
+check(lootOrder() == "6 1 4 3 2", "takes all but the locked slot: wanted ones first, then junk, each from the top")
+check(chatLine("оставлено") == nil, "no report: nothing is left on the corpse")
+fire("LOOT_OPENED", false)
+for _, s in ipairs({ 6, 1, 3 }) do fire("LOOT_SLOT_CLEARED", s) end
+check(destroyButton() == nil, "wanted slots and a green reject queue nothing, so no button yet")
+fire("LOOT_SLOT_CLEARED", 4)
+local btn = destroyButton()
+check(btn and btn._shown and btn._text:find("Linen Cloth%]|h|r×3"), "white never-list item queued once its slot clears")
+check(not has("CLOSE"), "window stays open while a junk slot has not cleared (full bags)")
+closeLoot()
+
+section("destroy mode: one record per item, a queued item skips stack fill")
+BAGS = { [0] = { [1] = { 103, 3 }, [2] = { 105, 1 }, [3] = { 102, 1 } } }
+corpse({ { type = 1, id = 101, name = "Broken Fang", q = 0, qty = 2 }, { type = 1, id = 103, name = "Linen Cloth", q = 1, qty = 2 } })
+loot(); fire("LOOT_OPENED", false); fire("LOOT_SLOT_CLEARED", 2); fire("LOOT_SLOT_CLEARED", 1)
+check(count("CLOSE") == 1, "closes once the junk slots have cleared too")
+check(btn._text:find("Linen Cloth%]|h|r×5"), "the same item from two corpses adds up in one record")
+closeLoot()
+BAGS[0][1], BAGS[0][4] = { 103, 5 }, { 101, 2 }
+corpse({ { type = 1, id = 101, name = "Broken Fang", q = 0, qty = 1 } })
+loot(); fire("LOOT_OPENED", false); fire("LOOT_SLOT_CLEARED", 1); closeLoot()
+
+section("destroy button: one stack per click")
+BAGS = { [0] = { [1] = { 103, 7 }, [2] = { 105, 1 }, [4] = { 101, 2 } }, [1] = { [1] = { 101, 1 } } }
+btn:Click()
+check(has("SPLIT 0 1 5") and has("DELETE 103x5") and BAGS[0][1][2] == 2, "stack holds the player's own too: exactly the queued 5 are split off")
+check(btn._text:find("Broken Fang%]|h|r×3"), "the fang that fit a partial stack was queued, not taken as wanted")
+wipe(LOG); btn:Click()
+check(has("PICKUP 1 1") and has("DELETE 101x1") and count("DELETE") == 1, "a stack within the record is picked up whole, one destroy per click")
+check(btn._shown and btn._text:find("Broken Fang%]|h|r×2"), "the record goes down by the stack")
+wipe(LOG); btn:Click()
+check(has("PICKUP 0 4") and has("DELETE 101x2") and not btn._shown, "queue empty: button hidden")
+
+section("destroy button: missing item, wrong item on the cursor, right-click, drag")
+BAGS = {}
+corpse({ { type = 1, id = 109, name = "Grey Pebble", q = 0 }, { type = 1, id = 104, name = "White Sword", q = 1 },
+         { type = 1, id = 108, name = "Bread", q = 1, qty = 5 } })
+loot(); fire("LOOT_OPENED", false); for s = 1, 3 do fire("LOOT_SLOT_CLEARED", s) end; closeLoot()
+BAGS = { [0] = { [1] = { 104, 1 }, [2] = { 108, 5 } } }
+wipe(LOG); btn:Click()
+check(count("PICKUP") + count("SPLIT") + count("DELETE") == 0 and btn._text:find("White Sword"),
+      "item no longer in the bags: record dropped, nothing destroyed")
+PICKUP_GIVES_ITEM = 999
+btn:Click()
+PICKUP_GIVES_ITEM = nil
+check(has("PICKUP 0 1") and count("DELETE") == 0 and CURSOR == nil, "another item on the cursor: nothing destroyed, cursor cleared")
+check(btn._text:find("White Sword"), "the record stays for another try")
+btn:Click("RightButton")
+check(count("DELETE") == 0 and BAGS[0][1] ~= nil and btn._text:find("Bread%]|h|r×5"), "right-click drops the record and keeps the item")
+btn._scripts.OnDragStart(btn)
+btn:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 50, -60)
+btn._scripts.OnDragStop(btn)
+local pos = LootFilterForeverDB.destroyPos
+check(pos and pos[1] == "TOPLEFT" and pos[2] == "TOPLEFT" and pos[3] == 50 and pos[4] == -60, "dragging saves the button position")
+
+section("destroy mode: Shift, Ctrl, switching it off")
+corpse({ { type = 1, id = 101, name = "Broken Fang", q = 0 } })
+BAGS = {}
+SHIFT = true
+wipe(LOG); fire("LOOT_READY", true); fire("LOOT_OPENED", true); fire("LOOT_SLOT_CLEARED", 1)
+closeLoot(); SHIFT = false; CTRL = true
+loot(); fire("LOOT_OPENED", false); fire("LOOT_SLOT_CLEARED", 1)
+closeLoot(); CTRL = false
+check(count("LOOT") == 0, "Shift and Ctrl: the addon takes nothing")
+btn:Click("RightButton")
+check(not btn._shown, "Shift and Ctrl queue nothing")
+loot(); fire("LOOT_OPENED", false); fire("LOOT_SLOT_CLEARED", 1); closeLoot()
+check(btn._shown, "queued again by a filtered loot")
+B.destroy:Click()
+check(LootFilterForeverDB.destroy == false and not btn._shown, "switching the mode off empties the queue and hides the button")
+wipe(LOG); loot()
+check(count("LOOT") == 0 and chatLine("оставлено") ~= nil, "mode off: junk stays on the corpse and is reported")
+closeLoot(); LootFilterForeverDB.never[103] = nil
 
 -------------------------------------------------------------------------------
 section("locale: every string is translated")

@@ -39,19 +39,36 @@ C_Item = {
   GetItemInfo = function(x) local id = type(x) == "number" and x or tonumber(tostring(x):match("item:(%d+)")); local it = ITEMS[id]; if not it or it.uncached then return nil end
      return it.name, "|cffffffff|Hitem:" .. id .. "::|h[" .. (it.name or "?") .. "]|h|r", 1,1,1,"","", it.stack or 1, "", 1, it.price end,
 }
+CURSOR, PICKUP_GIVES_ITEM = nil, nil
+local function grab(bag, slot, n)
+  local s = BAGS[bag] and BAGS[bag][slot]
+  if s then CURSOR = { bag = bag, slot = slot, id = PICKUP_GIVES_ITEM or s[1], n = n or s[2] } end
+end
 C_Container = {
   GetContainerNumSlots = function(bag) return BAGS[bag] and 20 or 0 end,
   GetContainerItemInfo = function(bag, slot) local b = BAGS[bag]; local s = b and b[slot]; if s then return { itemID = s[1], stackCount = s[2] } end end,
+  PickupContainerItem = function(bag, slot) log("PICKUP " .. bag .. " " .. slot); grab(bag, slot) end,
+  SplitContainerItem = function(bag, slot, n) log("SPLIT " .. bag .. " " .. slot .. " " .. n); grab(bag, slot, n) end,
 }
+function GetCursorInfo() if CURSOR then return "item", CURSOR.id, "link" end end
+function ClearCursor() CURSOR = nil end
+function DeleteCursorItem()
+  local c = assert(CURSOR, "DeleteCursorItem with an empty cursor")
+  log("DELETE " .. c.id .. "x" .. c.n)
+  local s = BAGS[c.bag][c.slot]
+  s[2] = s[2] - c.n
+  if s[2] <= 0 then BAGS[c.bag][c.slot] = nil end
+  CURSOR = nil
+end
 function LootSlot(i) log("LOOT " .. i) end
 function CloseLoot() log("CLOSE") end
 SlashCmdList = {}
 -- generic UI mock
 local NOOP = {}
-for _, name in ipairs({ "AddLine", "EnableMouse", "HighlightText", "RegisterForDrag", "SetAutoFocus", "SetClampedToScreen",
-    "SetFontObject", "SetFrameStrata", "SetHeight", "SetJustifyH", "SetMaxLetters", "SetMovable", "SetNumeric", "SetOwner",
-    "SetPoint", "SetSize", "SetTextColor", "SetTextInsets", "SetTexture", "SetToplevel", "SetVertexColor", "SetWidth",
-    "SetWordWrap", "StartMoving", "StopMovingOrSizing" }) do NOOP[name] = function() end end
+for _, name in ipairs({ "AddLine", "EnableMouse", "HighlightText", "RegisterForClicks", "RegisterForDrag", "SetAutoFocus",
+    "SetClampedToScreen", "SetFontObject", "SetFrameStrata", "SetHeight", "SetJustifyH", "SetMaxLetters", "SetMovable",
+    "SetNumeric", "SetOwner", "SetSize", "SetTextColor", "SetTextInsets", "SetTexture", "SetToplevel", "SetVertexColor",
+    "SetWidth", "SetWordWrap", "StartMoving", "StopMovingOrSizing" }) do NOOP[name] = function() end end
 local Mock = {}
 Mock.__index = function(_, k)
   local v = rawget(Mock, k) or NOOP[k]
@@ -77,7 +94,9 @@ function Mock:SetAlpha(a) self._alpha = a end
 function Mock:SetBackdrop(b) assert(type(b) == "table", "SetBackdrop needs table"); self._bd = true end
 function Mock:SetBackdropColor() assert(self._bd, "SetBackdropColor before SetBackdrop") end
 function Mock:SetBackdropBorderColor() assert(self._bd, "SetBackdropBorderColor before SetBackdrop") end
-function Mock:Click() assert(self._scripts.OnClick, "no OnClick"); self._scripts.OnClick(self) end
+function Mock:SetPoint(...) self._point = { ... } end
+function Mock:GetPoint() local p = self._point or {}; return p[1], p[2], p[3], p[4], p[5] end
+function Mock:Click(button) assert(self._scripts.OnClick, "no OnClick"); self._scripts.OnClick(self, button or "LeftButton") end
 CREATED = {}
 function CreateFrame(kind, name, parent, tmpl)
   if tmpl and tmpl ~= "BackdropTemplate" and tmpl ~= "UIPanelButtonTemplate" and tmpl ~= "UIPanelCloseButton" then error("unverified template " .. tmpl) end

@@ -9,6 +9,7 @@ In rough priority order:
 4. **Publish.** Create the CurseForge project and upload; see [CURSEFORGE.md](CURSEFORGE.md).
 6. **Feature ideas:**
   - re-sync Auto Loot on `CVAR_UPDATE`;
+  - a key binding for the destroy button (`Bindings.xml`), if players ask for one;
   - Alt-click an item (bag or loot window) to add it to the always or never list;
   - show and edit the lists in the window;
   - per-character settings;
@@ -28,3 +29,8 @@ In rough priority order:
 - Prices are vendor sell prices only, with no auction data.
 - The lists can only be edited with slash commands; the window shows counts and a Clear button.
 - `/lf` may clash with another addon's command; `/lootfilter` is the primary one.
+- The destroy button destroys one stack per click: the client allows `DeleteCursorItem()` only on a
+  key press or click, so junk cannot be destroyed automatically or all at once.
+- The destroy queue is not saved: after `/reload` or a relog, queued junk stays in the bags.
+- In destroy mode with full bags, junk stays on the corpse and the window stays open; destroying a
+  queued stack frees room.

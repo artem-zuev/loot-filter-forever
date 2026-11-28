@@ -105,6 +105,13 @@ window, and tells you in chat what it left behind.
 Items on your *never* list always stay on the corpse. Group loot rolls and other players' quest
 items are never touched.
 
+### For skinners
+A corpse can be skinned only once it is empty. Turn on *Empty the corpse, destroy junk with a button*
+and LootFilter Forever takes everything. The grey and white junk goes to a button on your screen:
+left-click destroys one stack, right-click keeps it, drag to move the button. The game lets an addon
+destroy an item only on a click, so it is one click per stack. Only as many as were looted are
+destroyed, and green or better items are never destroyed.
+
 ### Controls
 - **Shift** while looting: take everything
 - **Ctrl** while looting: open the loot window untouched

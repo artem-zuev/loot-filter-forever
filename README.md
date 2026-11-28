@@ -3,7 +3,7 @@
 A loot filter for **World of Warcraft: Forever**. When you loot, LootFilter Forever takes only what you want
 and closes the loot window. Everything else stays on the corpse, and a chat line tells you what was left.
 
-> Status: 1.4.0 (formerly LootSieve). The in-game text is English, or Russian on a Russian game client.
+> Status: 1.5.0 (formerly LootSieve). The in-game text is English, or Russian on a Russian game client.
 
 ## What it takes
 
@@ -39,6 +39,23 @@ Slots the game locks (group loot rolls, another player's quest item) are never t
 LootFilter Forever turns the game's **Auto Loot** option off while it is enabled; otherwise the client
 would take everything before an addon can act. Disabling LootFilter Forever turns Auto Loot back on.
 
+## Skinning: empty the corpse
+
+A corpse can be skinned only once nothing is left on it. Turn on *Empty the corpse, destroy junk with
+a button* (off by default) and the filter takes everything. The grey and white items it would have
+left go to a button on the screen:
+
+| On the button | Effect |
+| --- | --- |
+| left-click | destroy one stack of the item shown |
+| right-click | keep it in the bags |
+| drag | move the button; the place is remembered |
+
+The game lets an addon destroy an item only on a click, one per click, so it cannot happen by itself.
+Only what the addon took as junk is destroyed, in that amount: stacks you already carried are safe.
+Green and better items the filter would leave are taken and stay in the bags. After `/reload` the
+button is empty and the items stay in the bags.
+
 ## Settings
 
 Open the settings window with `/lootfilter`, or from *Esc → Options → AddOns → LootFilter Forever*.
@@ -48,7 +65,7 @@ The window has:
 - an on/off switch
 - quality buttons, from Poor (grey) to Epic (purple)
 - the per-unit vendor price, as gold, silver and copper fields
-- check boxes for profession materials, mage scrolls (dimmed on other classes), Waylaid Crates, stack fill, closing the loot window and the chat report
+- check boxes for profession materials, mage scrolls (dimmed on other classes), Waylaid Crates, stack fill, closing the loot window, the chat report and emptying the corpse for skinning
 - always/never list counts and a Clear button
 
 Slash commands:

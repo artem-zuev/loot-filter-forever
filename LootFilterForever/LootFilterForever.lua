@@ -62,6 +62,12 @@ local RU = {
     ["The rest can be taken later: Shift while looting takes everything."] =
         "Оставшееся на трупе можно забрать позже: Shift при сборе берёт всё.",
     ["Report in chat what was left on the corpse"] = "Писать в чат, что осталось на трупе",
+    ["Empty the corpse, destroy junk with a button"] = "Опустошать труп, лишнее уничтожать кнопкой",
+    ["A corpse can be skinned only when nothing is left on it. Everything is taken; the grey and white items the filter would leave go to an on-screen button that destroys one stack per click. Green and better items stay in the bags."] =
+        "Снять шкуру можно, только когда на трупе ничего не осталось. Забирается всё; серые и белые предметы, которые фильтр оставил бы, попадают на кнопку на экране, она уничтожает одну стопку за щелчок. Зелёные и выше остаются в сумке.",
+    ["Destroy %s"] = "Уничтожить %s",
+    ["Left-click: destroy. Right-click: keep it in the bags. Drag to move the button."] =
+        "Левый щелчок: уничтожить. Правый щелчок: оставить в сумке. Перетащи, чтобы передвинуть кнопку.",
     ["Lists"] = "Списки",
     ["Clear"] = "Очистить",
     ["Always take: %d, never take: %d.\n/lootfilter add [item], /lootfilter ignore [item]"] =
@@ -113,6 +119,7 @@ local DEFAULTS = {
     stack      = true,  -- fill partial stacks in the bags
     close      = true,  -- close the window once the wanted loot is taken
     report     = true,  -- report in chat what was left on the corpse
+    destroy    = false,
 }
 
 local LT = Enum.LootSlotType or {}
@@ -188,6 +195,7 @@ local WAYLAID_CRATES = {
 local QUALITY_NAMES = { [0] = L["Poor"], L["Common"], L["Uncommon"], L["Rare"], L["Epic"] }
 local QUALITY_LOWER = { [0] = L["poor"], L["common"], L["uncommon"], L["rare"], L["epic"] }  -- string.lower does not case Cyrillic
 local MAX_QUALITY = 4
+local MAX_DESTROY_QUALITY = 1
 local LAST_BAG = NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4
 
 local GetItemInfo        = (C_Item and C_Item.GetItemInfo) or GetItemInfo
@@ -202,8 +210,10 @@ local managing = false  -- the window is ours to manage (not Shift/Ctrl/disabled
 local opened   = false  -- LOOT_OPENED arrived: the window may be closed
 local pending, npending = {}, 0
 local roomCache = {}    -- itemID -> free room in partial stacks (per window)
+local doomed = {}
 
 local Refresh           -- redraws the settings window (defined below)
+local UpdateDestroyButton
 
 local function Print(msg)
     DEFAULT_CHAT_FRAME:AddMessage("|cff33ccffLootFilter:|r " .. msg)
@@ -253,6 +263,12 @@ local function StackRoom(itemID)
     return room
 end
 
+local function DoomedRecord(itemID)
+    for i = 1, #doomed do
+        if doomed[i].id == itemID then return doomed[i] end
+    end
+end
+
 -------------------------------------------------------------------------------
 --  Decision for one slot.
 --  true: take; false: leave (plus a label for the report); nil: leave
@@ -276,7 +292,7 @@ local function Decide(slot)
     local label = link or name
 
     if itemID then
-        if db.never[itemID] then return false, label, quantity end
+        if db.never[itemID] then return false, label, quantity, itemID, quality end
         if db.always[itemID] then return true end
     end
     if isQuestItem or questID or (classID and ALWAYS_CLASS[classID]) then return true end
@@ -291,14 +307,14 @@ local function Decide(slot)
         if price >= db.unitPrice then return true end
     end
 
-    if db.stack and itemID then
+    if db.stack and itemID and not DoomedRecord(itemID) then
         local room = StackRoom(itemID)
         if room >= quantity then
             roomCache[itemID] = room - quantity  -- a second slot of the same item on the corpse sees the remainder
             return true
         end
     end
-    return false, label, quantity
+    return false, label, quantity, itemID, quality
 end
 
 local function TryClose()
@@ -319,16 +335,22 @@ local function HandleLoot(autoLoot)
     local skipped = {}
     local n = GetNumLootItems()
     for slot = 1, n do
-        local want, label, qty = Decide(slot)
+        local want, label, qty, itemID, quality = Decide(slot)
         if want then
             pending[slot] = true
+            npending = npending + 1
+        elseif want == false and db.destroy then
+            pending[slot] = { id = itemID, count = qty, label = label, quality = quality }
             npending = npending + 1
         elseif want == false and label then
             skipped[#skipped + 1] = (qty and qty > 1) and (label .. "×" .. qty) or label
         end
     end
     for slot = n, 1, -1 do
-        if pending[slot] then LootSlot(slot) end
+        if pending[slot] == true then LootSlot(slot) end
+    end
+    for slot = n, 1, -1 do
+        if type(pending[slot]) == "table" then LootSlot(slot) end
     end
     if db.report and #skipped > 0 then
         Print(L["left on the corpse: %s"]:format(table.concat(skipped, ", ")))
@@ -613,6 +635,15 @@ local function BuildWindow()
         L["The rest can be taken later: Shift while looting takes everything."])
     y = y - 26
     Checkbox(win, L["Report in chat what was left on the corpse"], "report", y)
+    y = y - 26
+    Checkbox(win, L["Empty the corpse, destroy junk with a button"], "destroy", y,
+        L["A corpse can be skinned only when nothing is left on it. Everything is taken; the grey and white items the filter would leave go to an on-screen button that destroys one stack per click. Green and better items stay in the bags."],
+        function()
+            if not db.destroy then
+                wipe(doomed)
+                UpdateDestroyButton()
+            end
+        end)
 
     y = y - 38
     Header(win, L["Lists"], y)
@@ -669,6 +700,95 @@ local function RegisterBlizzardPage()
     end)
     local category = Settings.RegisterCanvasLayoutCategory(panel, "LootFilter Forever")
     Settings.RegisterAddOnCategory(category)
+end
+
+local function SmallestStack(itemID)
+    local bestBag, bestSlot, bestCount
+    for bag = 0, LAST_BAG do
+        for slot = 1, (C_Container.GetContainerNumSlots(bag) or 0) do
+            local info = C_Container.GetContainerItemInfo(bag, slot)
+            local count = info and info.itemID == itemID and (info.stackCount or 1)
+            if count and (not bestCount or count < bestCount) then
+                bestBag, bestSlot, bestCount = bag, slot, count
+            end
+        end
+    end
+    return bestBag, bestSlot, bestCount
+end
+
+local function DestroyNext()
+    local rec = doomed[1]
+    local bag, slot, count = SmallestStack(rec.id)
+    if not bag then
+        table.remove(doomed, 1)
+        return
+    end
+    local take = math.min(count, rec.count)
+    ClearCursor()
+    if take == count then
+        C_Container.PickupContainerItem(bag, slot)
+    else
+        C_Container.SplitContainerItem(bag, slot, take)
+    end
+    local kind, cursorItemID = GetCursorInfo()
+    if kind ~= "item" or cursorItemID ~= rec.id then
+        ClearCursor()
+        return
+    end
+    DeleteCursorItem()
+    rec.count = rec.count - take
+    if rec.count <= 0 then table.remove(doomed, 1) end
+end
+
+local destroyButton
+
+local function BuildDestroyButton()
+    local b = CreateFrame("Button", nil, UIParent, "UIPanelButtonTemplate")
+    b:SetSize(260, 26)
+    local pos = db.destroyPos or { "CENTER", "CENTER", 0, 200 }
+    b:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4])
+    b:SetClampedToScreen(true)
+    b:SetMovable(true)
+    b:RegisterForDrag("LeftButton")
+    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    b:SetScript("OnDragStart", b.StartMoving)
+    b:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        local point, _, relativePoint, x, y = self:GetPoint()
+        db.destroyPos = { point, relativePoint, x, y }
+    end)
+    b:SetScript("OnClick", function(_, button)
+        if button == "RightButton" then
+            table.remove(doomed, 1)
+        else
+            DestroyNext()
+        end
+        UpdateDestroyButton()
+    end)
+    Tooltip(b, "LootFilter", L["Left-click: destroy. Right-click: keep it in the bags. Drag to move the button."])
+    return b
+end
+
+UpdateDestroyButton = function()
+    local rec = doomed[1]
+    if not rec then
+        if destroyButton then destroyButton:Hide() end
+        return
+    end
+    destroyButton = destroyButton or BuildDestroyButton()
+    destroyButton:SetText(L["Destroy %s"]:format(rec.count > 1 and (rec.label .. "×" .. rec.count) or rec.label))
+    destroyButton:Show()
+end
+
+local function Doom(taken)
+    if not (taken.id and taken.quality and taken.quality <= MAX_DESTROY_QUALITY) then return end
+    local rec = DoomedRecord(taken.id)
+    if rec then
+        rec.count = rec.count + taken.count
+    else
+        doomed[#doomed + 1] = taken
+    end
+    UpdateDestroyButton()
 end
 
 -------------------------------------------------------------------------------
@@ -798,9 +918,11 @@ frame:SetScript("OnEvent", function(_, event, arg1)
         opened = true
         TryClose()
     elseif event == "LOOT_SLOT_CLEARED" then
-        if managing and pending[arg1] then
+        local taken = managing and pending[arg1]
+        if taken then
             pending[arg1] = nil
             npending = npending - 1
+            if taken ~= true then Doom(taken) end
             TryClose()
         end
     elseif event == "LOOT_CLOSED" then
