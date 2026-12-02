@@ -51,12 +51,14 @@ check(LootFilterForeverDB.mageScrolls == true, "mageScrolls defaults to on")
 check(LootFilterForeverDB.waylaidCrates == true, "waylaidCrates defaults to on")
 check(LootFilterForeverDB.destroy == false, "destroy defaults to off")
 check(#SETTINGS_PAGES == 1 and SETTINGS_PAGES[1].name == "LootFilter Forever", "Blizzard Settings page registered")
+check(type(LootFilterForeverCharDB) == "table" and not LootFilterForeverCharDB.own, "per-character data created, the character starts on the shared settings")
 LootFilterForeverDB.mats = true
 
 section("login: game auto loot is turned off, conflicts are reported")
 EllesmereUIDB = { quickLoot = true }
 fire("PLAYER_LOGIN")
-check(CVARS.autoLootDefault == "0" and LootFilterForeverDB.turnedOffAutoLoot == true, "autoLootDefault set to 0 and remembered")
+check(CVARS.autoLootDefault == "0" and LootFilterForeverCharDB.turnedOffAutoLoot == true and LootFilterForeverDB.turnedOffAutoLoot == nil,
+      "autoLootDefault set to 0 and remembered for this character")
 check(chatLine("выключил автосбор") ~= nil, "login notice printed")
 check(chatLine("Быстрый сбор") ~= nil, "EllesmereUI Quick Loot conflict reported")
 check(chatLine("LootSieve") == nil, "no old-name warning while LootSieve is absent")
@@ -204,12 +206,12 @@ for _, f in ipairs(CREATED) do
     if f._kind == "Button" and f._scripts.OnClick then buttons[#buttons + 1] = f end
     if f._kind == "EditBox" then boxes[#boxes + 1] = f end
 end
-check(#buttons == 16 and #boxes == 3, "16 clickable controls and 3 price boxes")
+check(#buttons == 17 and #boxes == 3, "17 clickable controls and 3 price boxes")
 -- buttons[1] is the Blizzard Settings page button, created at ADDON_LOADED.
-local B = { page = buttons[1], enabled = buttons[2],
-            q = { [0] = buttons[3], buttons[4], buttons[5], buttons[6], buttons[7] },
-            useValue = buttons[8], mats = buttons[9], mageScrolls = buttons[10], waylaidCrates = buttons[11],
-            stack = buttons[12], close = buttons[13], report = buttons[14], destroy = buttons[15], clear = buttons[16] }
+local B = { page = buttons[1], own = buttons[2], enabled = buttons[3],
+            q = { [0] = buttons[4], buttons[5], buttons[6], buttons[7], buttons[8] },
+            useValue = buttons[9], mats = buttons[10], mageScrolls = buttons[11], waylaidCrates = buttons[12],
+            stack = buttons[13], close = buttons[14], report = buttons[15], destroy = buttons[16], clear = buttons[17] }
 check(boxes[1]._text == "0" and boxes[2]._text == "10" and boxes[3]._text == "0", "price shows 0g 10s 0c")
 check(B.mageScrolls._alpha == 1, "mage scrolls check box is bright for a mage")
 PLAYER_CLASS = "WARRIOR"; B.mats:Click(); B.mats:Click()
@@ -373,6 +375,105 @@ check(count("LOOT") == 0 and chatLine("оставлено") ~= nil, "mode off: j
 closeLoot(); LootFilterForeverDB.never[103] = nil
 
 -------------------------------------------------------------------------------
+section("own settings: the first tick copies the shared settings")
+local shared, char = LootFilterForeverDB, LootFilterForeverCharDB
+check(not char.own and char.settings == nil, "nothing is copied until the check box is ticked")
+B.own:Click()
+local own = char.settings
+check(char.own == true and own ~= nil and own ~= shared and own.unitPrice == 1000 and own.minQuality == 3,
+      "ticking gives the character its own copy of the shared settings")
+check(own.always ~= shared.always and own.never ~= shared.never and own.destroyPos ~= shared.destroyPos and own.destroyPos[3] == 50,
+      "the lists and the button position are copied, not shared")
+SlashCmdList.LOOTFILTERFOREVER("value 100")
+check(own.unitPrice == 10000 and shared.unitPrice == 1000 and boxes[1]._text == "1",
+      "a price set on this character leaves the shared one alone")
+SlashCmdList.LOOTFILTERFOREVER("ignore 104")
+check(own.never[104] ~= nil and next(shared.never) == nil, "a list change stays with the character")
+B.mats:Click()
+check(own.mats == false and shared.mats == true, "window controls change the character's copy")
+B.mats:Click()
+corpse({ { type = 1, id = 105, name = "Ornate Goblet", q = 0 } })
+wipe(LOG); loot()
+check(count("LOOT") == 0, "own threshold of 1g: a goblet worth 90s is left")
+closeLoot()
+wipe(LOG); SlashCmdList.LOOTFILTERFOREVER("help")
+check(chatLine("свои настройки персонажа") ~= nil, "status says the character's own settings are in effect")
+
+section("own settings: unticking returns to the shared settings and keeps the copy")
+B.own:Click()
+check(not char.own and char.settings == own, "the copy is kept")
+check(boxes[1]._text == "0" and boxes[2]._text == "10", "the window shows the shared price again")
+wipe(LOG); loot()
+check(has("LOOT 1"), "shared threshold of 10s: the goblet is taken")
+closeLoot()
+wipe(LOG); SlashCmdList.LOOTFILTERFOREVER("help")
+check(chatLine("свои настройки персонажа") == nil, "status does not mention own settings")
+B.own:Click()
+check(char.own == true and char.settings == own and boxes[1]._text == "1", "ticking again brings the same copy back")
+
+section("own settings: switching to settings without destroy mode empties the destroy queue")
+shared.destroy = true
+B.own:Click()
+corpse({ { type = 1, id = 101, name = "Broken Fang", q = 0 } })
+loot(); fire("LOOT_OPENED", false); fire("LOOT_SLOT_CLEARED", 1); closeLoot()
+check(btn._shown, "junk queued under the shared settings")
+B.own:Click()
+check(not btn._shown, "own settings have the mode off: the queue is emptied and the button hidden")
+shared.destroy = false
+
+section("own settings: the filter switch belongs to the settings, the Auto Loot debt to the character")
+SlashCmdList.LOOTFILTERFOREVER("off")
+check(own.enabled == false and shared.enabled == true, "off switches the filter off for this character only")
+check(CVARS.autoLootDefault == "1" and char.turnedOffAutoLoot == nil and own.turnedOffAutoLoot == nil,
+      "its Auto Loot is restored and the debt is cleared")
+B.own:Click()
+check(CVARS.autoLootDefault == "0" and char.turnedOffAutoLoot == true,
+      "back on shared settings with the filter on: Auto Loot goes off again")
+B.own:Click()
+check(CVARS.autoLootDefault == "1" and char.turnedOffAutoLoot == nil,
+      "on own settings with the filter off: Auto Loot is restored")
+B.own:Click()
+CVARS.autoLootDefault, char.turnedOffAutoLoot = "0", nil
+B.own:Click()
+check(CVARS.autoLootDefault == "0", "no debt: switching to settings with the filter off does not turn Auto Loot on")
+
+section("own settings: another character uses the shared settings")
+local savedA = {}
+for k, v in pairs(char) do savedA[k] = v end
+wipe(char)
+fire("ADDON_LOADED", "LootFilterForever"); fire("PLAYER_LOGIN")
+check(LootFilterForeverCharDB == char and not char.own and char.settings == nil,
+      "a character without saved data starts on the shared settings")
+SlashCmdList.LOOTFILTERFOREVER("value 5")
+check(shared.unitPrice == 500 and own.unitPrice == 10000, "its changes go to the shared settings, not to the first character's copy")
+SlashCmdList.LOOTFILTERFOREVER("off")
+check(shared.enabled == false and CVARS.autoLootDefault == "0", "it never had Auto Loot: switching the filter off does not turn it on")
+SlashCmdList.LOOTFILTERFOREVER("on")
+
+section("own settings: back on the first character")
+savedA.settings.report, savedA.settings.mats = nil, false
+wipe(char)
+for k, v in pairs(savedA) do char[k] = v end
+fire("ADDON_LOADED", "LootFilterForever")
+check(own.report == true and own.mats == false, "a default added later reaches the character's copy, set values stay")
+SlashCmdList.LOOTFILTERFOREVER("quality 1")
+check(own.minQuality == 1 and shared.minQuality == 3, "its own settings are in effect again")
+
+section("upgrade from 1.5.0: the account-wide Auto Loot debt goes to the first character")
+wipe(char); shared.turnedOffAutoLoot = true
+fire("ADDON_LOADED", "LootFilterForever")
+check(char.turnedOffAutoLoot == true and shared.turnedOffAutoLoot == nil,
+      "the first character to load takes the debt, the shared key is cleared")
+SlashCmdList.LOOTFILTERFOREVER("off")
+check(CVARS.autoLootDefault == "1", "switching the filter off on it restores Auto Loot")
+SlashCmdList.LOOTFILTERFOREVER("on")
+wipe(char)
+fire("ADDON_LOADED", "LootFilterForever")
+check(char.turnedOffAutoLoot == nil, "the next character gets none")
+SlashCmdList.LOOTFILTERFOREVER("off")
+check(CVARS.autoLootDefault == "0", "so switching the filter off does not turn its Auto Loot on")
+
+-------------------------------------------------------------------------------
 section("locale: every string is translated")
 local src = assert(io.open(ADDON_FILE)):read("*a")
 local translated, used, missing, unused = {}, {}, {}, {}
@@ -385,7 +486,7 @@ check(#unused == 0, "every Russian translation is used " .. table.concat(unused,
 check(not src:gsub("local RU = %b{}", ""):find("[\208\209]"), "no Cyrillic outside the RU table")
 
 section("locale: English client")
-LOCALE, EVENTFRAME, LootFilterForeverDB = "enUS", nil, nil
+LOCALE, EVENTFRAME, LootFilterForeverDB, LootFilterForeverCharDB = "enUS", nil, nil, nil
 dofile(ADDON_FILE)
 fire("ADDON_LOADED", "LootFilterForever")
 CVARS.autoLootDefault = "1"

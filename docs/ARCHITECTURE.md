@@ -8,7 +8,8 @@ bottom as:
 3. state for the open loot window
 4. the loot decision (`Decide`, `StackRoom`)
 5. the loot window handling (`HandleLoot`, `TryClose`)
-6. the Auto Loot setting (`SyncAutoLootCVar`) and conflict warning
+6. the Auto Loot setting (`SyncAutoLootCVar`), the conflict warning and the switch between shared
+   and own settings (`ApplyOwnSettings`)
 7. the settings window
 8. the destroy queue and its button
 9. slash commands
@@ -32,7 +33,7 @@ The TOC carries an English `## Notes` and a Russian `## Notes-ruRU`. The addon l
 
 | Event | Handler |
 | --- | --- |
-| `ADDON_LOADED` (`arg1 == "LootFilterForever"`) | Create or migrate `LootFilterForeverDB` and fill missing defaults. Register the Blizzard Settings page. |
+| `ADDON_LOADED` (`arg1 == "LootFilterForever"`) | Create or migrate `LootFilterForeverDB` and `LootFilterForeverCharDB`, fill missing defaults, point `db` at the settings in effect. Register the Blizzard Settings page. |
 | `PLAYER_LOGIN` | `SyncAutoLootCVar(true)`, then `WarnConflicts()`. The warning covers EllesmereUI Quick Loot, and the old LootSieve addon still being loaded. |
 | `LOOT_READY` | `HandleLoot(autoLoot)`. |
 | `LOOT_OPENED` | `HandleLoot(autoLoot)` (no-op if already handled), set `opened`, `TryClose()`. |
@@ -167,19 +168,35 @@ The game setting `autoLootDefault` must be off. Otherwise the client loots every
 `LOOT_READY` handlers can choose, and `LOOT_READY` reports `autoLoot == true`, so the addon steps
 aside.
 
-`SyncAutoLootCVar(announce)` runs at login and whenever the addon is switched on or off:
+`SyncAutoLootCVar(announce)` runs at login, whenever the addon is switched on or off, and when the
+character switches between the shared settings and its own:
 
 - **Enabled, and `autoLootDefault` is on:** sets it to `0` and records
-  `db.turnedOffAutoLoot = true`. Prints a notice when `announce` is set.
-- **Disabled, and `db.turnedOffAutoLoot` is set:** restores `autoLootDefault` to `1` and clears the
+  `char.turnedOffAutoLoot = true`. Prints a notice when `announce` is set.
+- **Disabled, and `char.turnedOffAutoLoot` is set:** restores `autoLootDefault` to `1` and clears the
   flag. Disabling never turns on Auto Loot for a player who had it off before installing.
+
+"Enabled" is `db.enabled` of the settings in effect. The flag is not a setting: it lives in the
+per-character data (`char` is `LootFilterForeverCharDB`) whichever settings are in effect, because
+retail clients store `autoLootDefault` per character. That scope is not yet confirmed on the Forever
+client. If it were account-wide there, a character that did not switch Auto Loot off itself would
+not get it back when the filter is disabled.
 
 Turning Auto Loot back on in the game settings mid-session disables filtering until the next login
 or toggle. Re-checking on `CVAR_UPDATE` is an open idea.
 
 ## Saved variables
 
-`LootFilterForeverDB` is declared in the TOC with `## SavedVariables`, so it is account-wide.
+The TOC declares two variables:
+
+- `LootFilterForeverDB` (`## SavedVariables`, account-wide): the settings shared by all characters.
+- `LootFilterForeverCharDB` (`## SavedVariablesPerCharacter`): per-character data.
+
+`db` points at the settings in effect: `LootFilterForeverCharDB.settings` when
+`LootFilterForeverCharDB.own` is set, otherwise `LootFilterForeverDB`. The rules, the window and the
+slash commands read and write through `db`.
+
+Settings keys, the same in the shared settings and in a character's copy:
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -197,18 +214,40 @@ or toggle. Re-checking on `CVAR_UPDATE` is an open idea.
 | `destroyPos` | table / nil | nil | destroy button position `{ point, relativePoint, x, y }`; set on drag |
 | `always` | table `itemID → link` | `{}` | always take |
 | `never` | table `itemID → link` | `{}` | never take |
-| `turnedOffAutoLoot` | boolean / nil | nil | we switched `autoLootDefault` off and owe a restore |
 
 The list values are display strings: the item link if known, else `"item <id>"`. Only the keys
 matter for filtering.
+
+Per-character data in `LootFilterForeverCharDB`:
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `own` | boolean / nil | this character uses its own settings |
+| `settings` | table / nil | the character's copy of the settings; kept when `own` is switched off |
+| `turnedOffAutoLoot` | boolean / nil | we switched this character's `autoLootDefault` off and owe a restore |
+
+### Own settings (`ApplyOwnSettings`)
+
+The *Own settings for this character* check box toggles `own` and calls `ApplyOwnSettings()`:
+
+- On the first tick it creates `settings` as a deep copy of the shared settings (`Copy`), so the
+  lists and `destroyPos` are separate tables. Later ticks reuse the existing copy.
+- It points `db` at the settings now in effect.
+- It calls `SyncAutoLootCVar(false)`, because `enabled` may differ between the two.
+- It empties the destroy queue and hides the button when the settings now in effect have `destroy`
+  off, as switching that check box off does.
 
 ### Migration
 
 Version 1.0 stored a per-stack threshold in `minValue`. On load it is set to `nil`, and `unitPrice`
 takes its default.
 
-To add a key, give it a default in `DEFAULTS`. The load loop fills only keys that are `nil`, so
-existing choices survive.
+Version 1.5.0 kept `turnedOffAutoLoot` in `LootFilterForeverDB`. On load the character logging in
+takes it over into its own data and the shared key is cleared, so only the first character after
+the update inherits it.
+
+To add a key, give it a default in `DEFAULTS`. `FillDefaults` runs on load for the shared settings
+and for the character's copy, and fills only keys that are `nil`, so existing choices survive.
 
 ## Settings window
 
@@ -219,11 +258,13 @@ The window is built lazily the first time it is opened.
 - **Look:** flat dark panels with 1 px borders, drawn with `BackdropTemplate` and the
   `Interface\Buttons\WHITE8X8` texture. The accent colour is `ACCENT = {0.05, 0.82, 0.62}`, the teal
   that EllesmereUI uses.
+- **Own settings:** the first check box. `Checkbox` takes an optional `store` table; this one
+  passes the per-character data, so it toggles `own` there instead of a key in `db`.
 - **Controls:** check boxes are custom `Button` + texture widgets, not `UICheckButtonTemplate`.
   Quality buttons are five backdrop buttons. Price inputs are three `EditBox` frames with
   `SetNumeric(true)`.
 - **Mage scrolls:** the check box is dimmed (alpha 0.4) on a non-mage character, like the price row
-  when the price rule is off. It still toggles the account-wide setting.
+  when the price rule is off. It still toggles the setting.
 - **Price input:** the value is committed in `OnEditFocusLost` (Enter, Esc, Tab or a click elsewhere
   all end up there). Silver and copper are clamped to 99, and empty fields count as 0. Tab cycles
   through the three boxes.
@@ -262,7 +303,7 @@ After every successful command the window is refreshed.
 
 `GetLocale()` returns the `LOCALE` global, `"ruRU"` by default.
 
-`tests/cases.lua` loads the addon once and runs 105 checks in order; only the last section loads it
+`tests/cases.lua` loads the addon once and runs 135 checks in order; only the last section loads it
 again, as an English client. They cover:
 
 - saved-variable migration
@@ -282,6 +323,11 @@ again, as an English client. They cover:
   clears and only grey or white; one record per item; a queued item skips stack fill; the button
   splits or picks up, destroys once per click, drops a missing item, refuses a wrong cursor item,
   right-click, drag position; Shift and Ctrl; switching the mode off
+- own settings: the first tick copies the shared settings with the lists and the button position;
+  changes stay with the character; unticking keeps the copy; a switch to settings without destroy
+  mode empties the queue; the filter switch follows the settings while the Auto Loot flag stays
+  with the character; another character and back (the per-character table is refilled and
+  `ADDON_LOADED` fired again); the 1.5.0 account-wide flag goes to the first character
 - the locale table: read from the source file, every `L["..."]` key must have an `RU` entry, every
   `RU` entry must be used, and no Cyrillic may appear outside `RU`
 - an English client (`LOCALE = "enUS"`): the login notice and the status line

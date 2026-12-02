@@ -2,6 +2,24 @@
 
 All notable changes to LootFilter Forever. Versions follow the `## Version` line in `LootFilterForever/LootFilterForever.toc`.
 
+## [1.6.0] - 2026-12-02
+
+### Added
+- Settings per character: tick the new check box *Own settings for this character* at the top of
+  the settings window and this character gets its own copy of everything in the window: the price
+  threshold, quality, check boxes, the always and never lists and the on/off switch. Your other
+  characters keep the shared settings. Without the tick nothing changes.
+- Untick it and the character is back on the shared settings. Its copy is kept and returns when you
+  tick again.
+- `/lootfilter help` says when the character's own settings are in effect.
+
+### Changed
+- The addon now remembers for each character separately that it turned the game's Auto Loot off.
+  Disabling the filter on one character no longer turns Auto Loot on for another character that
+  never had it.
+- After this update only the first character you log in with gets Auto Loot back when you disable
+  the filter. On your other characters, turn Auto Loot on in the game options if you want it.
+
 ## [1.5.0] - 2026-11-29
 
 ### Added

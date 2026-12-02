@@ -1,7 +1,7 @@
 std = "lua51"
 max_line_length = false
 exclude_files = { "tests" }
-globals = { "LootFilterForeverDB", "SLASH_LOOTFILTERFOREVER1", "SLASH_LOOTFILTERFOREVER2", "SlashCmdList" }
+globals = { "LootFilterForeverCharDB", "LootFilterForeverDB", "SLASH_LOOTFILTERFOREVER1", "SLASH_LOOTFILTERFOREVER2", "SlashCmdList" }
 read_globals = {
     "C_AddOns", "C_CVar", "C_Container", "C_Item", "C_Timer", "ClearCursor", "CloseLoot", "CreateFrame",
     "DEFAULT_CHAT_FRAME", "DeleteCursorItem", "EllesmereUIDB", "Enum", "GameFontHighlight", "GameTooltip",

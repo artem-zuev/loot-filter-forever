@@ -36,6 +36,9 @@ local RU = {
     ["EllesmereUI Quick Loot is on: it takes everything. Turn it off in the EllesmereUI options (/eui)."] =
         "в EllesmereUI включён «Быстрый сбор»: он забирает всё подряд. Выключи его: /eui → Удобства → Быстрый сбор.",
     ["per unit"] = "за штуку",
+    ["Own settings for this character"] = "Свои настройки у этого персонажа",
+    ["Off: this character uses the settings shared by all your characters. On: it gets its own copy of everything in this window, the lists included, and changes stay with this character. Turning it off keeps the copy."] =
+        "Выключено: персонаж пользуется общими настройками всех ваших персонажей. Включено: у него своя копия всего в этом окне, включая списки, и изменения остаются только у него. При выключении копия сохраняется.",
     ["Filter enabled"] = "Фильтр включён",
     ["When off, the game's normal Auto Loot works."] = "Выключено: работает обычный автосбор игры.",
     ["Quality"] = "Качество",
@@ -85,6 +88,7 @@ local RU = {
     ["items that fit into partial stacks"] = "то, что ляжет в начатые стопки",
     ["enabled"] = "включён",
     ["disabled"] = "выключен",
+    ["this character's own settings"] = "свои настройки персонажа",
     ["%s. Takes: %s."] = "%s. Берёт: %s.",
     ["/lootfilter: settings window; /lootfilter on | off: enable or disable"] =
         "/lootfilter: окно настроек; /lootfilter on | off: включить или выключить",
@@ -204,6 +208,7 @@ local GetCVarBool        = (C_CVar and C_CVar.GetCVarBool) or GetCVarBool
 local SetCVar            = (C_CVar and C_CVar.SetCVar) or SetCVar
 
 local db
+local char
 -- State of one loot window; reset on LOOT_CLOSED.
 local handled  = false  -- already handled (LOOT_READY and LOOT_OPENED both trigger handling)
 local managing = false  -- the window is ours to manage (not Shift/Ctrl/disabled)
@@ -365,14 +370,14 @@ local function SyncAutoLootCVar(announce)
     if db.enabled then
         if GetCVarBool("autoLootDefault") then
             SetCVar("autoLootDefault", "0")
-            db.turnedOffAutoLoot = true
+            char.turnedOffAutoLoot = true
             if announce then
                 Print(L["turned off the game's Auto Loot: I filter your loot now. Shift while looting: take everything; Ctrl: open the window as is. Settings: /lootfilter"])
             end
         end
-    elseif db.turnedOffAutoLoot then
+    elseif char.turnedOffAutoLoot then
         SetCVar("autoLootDefault", "1")
-        db.turnedOffAutoLoot = nil
+        char.turnedOffAutoLoot = nil
     end
 end
 
@@ -385,6 +390,23 @@ local function WarnConflicts()
     end
     if EllesmereUIDB and EllesmereUIDB.quickLoot then
         Print("|cffff6060" .. L["EllesmereUI Quick Loot is on: it takes everything. Turn it off in the EllesmereUI options (/eui)."] .. "|r")
+    end
+end
+
+local function Copy(value)
+    if type(value) ~= "table" then return value end
+    local copy = {}
+    for k, v in pairs(value) do copy[k] = Copy(v) end
+    return copy
+end
+
+local function ApplyOwnSettings()
+    if char.own and not char.settings then char.settings = Copy(LootFilterForeverDB) end
+    db = char.own and char.settings or LootFilterForeverDB
+    SyncAutoLootCVar(false)
+    if not db.destroy then
+        wipe(doomed)
+        UpdateDestroyButton()
     end
 end
 
@@ -437,7 +459,7 @@ local function Header(parent, str, y)
     return fs
 end
 
-local function Checkbox(parent, label, key, y, desc, onChange)
+local function Checkbox(parent, label, key, y, desc, onChange, store)
     local b = CreateFrame("Button", nil, parent)
     b:SetSize(WIN_W - 2 * PAD, 22)
     b:SetPoint("TOPLEFT", PAD, y)
@@ -453,12 +475,13 @@ local function Checkbox(parent, label, key, y, desc, onChange)
     local fs = Text(b, "GameFontHighlight", label)
     fs:SetPoint("LEFT", box, "RIGHT", 8, 0)
     b:SetScript("OnClick", function()
-        db[key] = not db[key]
+        local settings = store or db
+        settings[key] = not settings[key]
         if onChange then onChange() end
         Refresh()
     end)
     if desc then Tooltip(b, label, desc) end
-    refreshers[#refreshers + 1] = function() tick:SetShown(db[key] and true or false) end
+    refreshers[#refreshers + 1] = function() tick:SetShown((store or db)[key] and true or false) end
     return b
 end
 
@@ -592,6 +615,10 @@ local function BuildWindow()
     close:SetPoint("TOPRIGHT", -4, -4)
 
     local y = -50
+    Checkbox(win, L["Own settings for this character"], "own", y,
+        L["Off: this character uses the settings shared by all your characters. On: it gets its own copy of everything in this window, the lists included, and changes stay with this character. Turning it off keeps the copy."],
+        ApplyOwnSettings, char)
+    y = y - 26
     Checkbox(win, L["Filter enabled"], "enabled", y,
         L["When off, the game's normal Auto Loot works."], function() SyncAutoLootCVar(false) end)
 
@@ -810,6 +837,7 @@ local function Status()
     if db.useValue then parts[#parts + 1] = L["anything worth %s or more per unit"]:format(Money(db.unitPrice)) end
     if db.stack then parts[#parts + 1] = L["items that fit into partial stacks"] end
     local state = db.enabled and ("|cff40ff40" .. L["enabled"] .. "|r") or ("|cffff6060" .. L["disabled"] .. "|r")
+    if char.own then state = state .. ", " .. L["this character's own settings"] end
     Print(L["%s. Takes: %s."]:format(state, table.concat(parts, ", ")))
 end
 
@@ -882,6 +910,14 @@ SlashCmdList.LOOTFILTERFOREVER = function(msg)
     Refresh()
 end
 
+local function FillDefaults(settings)
+    for k, v in pairs(DEFAULTS) do
+        if settings[k] == nil then settings[k] = v end
+    end
+    settings.always = settings.always or {}
+    settings.never = settings.never or {}
+end
+
 -------------------------------------------------------------------------------
 --  Events
 -------------------------------------------------------------------------------
@@ -896,13 +932,15 @@ frame:SetScript("OnEvent", function(_, event, arg1)
     if event == "ADDON_LOADED" then
         if arg1 ~= "LootFilterForever" then return end
         LootFilterForeverDB = LootFilterForeverDB or {}
-        db = LootFilterForeverDB
-        db.minValue = nil  -- 1.0 counted the threshold per stack; it is per unit now (unitPrice)
-        for k, v in pairs(DEFAULTS) do
-            if db[k] == nil then db[k] = v end
+        LootFilterForeverCharDB = LootFilterForeverCharDB or {}
+        char = LootFilterForeverCharDB
+        LootFilterForeverDB.minValue = nil  -- 1.0 counted the threshold per stack; it is per unit now (unitPrice)
+        FillDefaults(LootFilterForeverDB)
+        if char.settings then FillDefaults(char.settings) end
+        if LootFilterForeverDB.turnedOffAutoLoot then
+            char.turnedOffAutoLoot, LootFilterForeverDB.turnedOffAutoLoot = true, nil
         end
-        db.always = db.always or {}
-        db.never = db.never or {}
+        db = char.own and char.settings or LootFilterForeverDB
         RegisterBlizzardPage()
         return
     end

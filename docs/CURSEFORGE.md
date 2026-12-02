@@ -112,6 +112,10 @@ left-click destroys one stack, right-click keeps it, drag to move the button. Th
 destroy an item only on a click, so it is one click per stack. Only as many as were looted are
 destroyed, and green or better items are never destroyed.
 
+### Settings per character
+Settings are shared by all your characters. Tick *Own settings for this character* and that
+character gets its own copy: price threshold, quality, check boxes, lists and the on/off switch.
+
 ### Controls
 - **Shift** while looting: take everything
 - **Ctrl** while looting: open the loot window untouched

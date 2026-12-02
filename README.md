@@ -3,7 +3,7 @@
 A loot filter for **World of Warcraft: Forever**. When you loot, LootFilter Forever takes only what you want
 and closes the loot window. Everything else stays on the corpse, and a chat line tells you what was left.
 
-> Status: 1.5.0 (formerly LootSieve). The in-game text is English, or Russian on a Russian game client.
+> Status: 1.6.0 (formerly LootSieve). The in-game text is English, or Russian on a Russian game client.
 
 ## What it takes
 
@@ -62,11 +62,17 @@ Open the settings window with `/lootfilter`, or from *Esc → Options → AddOns
 
 The window has:
 
+- a check box that gives this character its own settings
 - an on/off switch
 - quality buttons, from Poor (grey) to Epic (purple)
 - the per-unit vendor price, as gold, silver and copper fields
 - check boxes for profession materials, mage scrolls (dimmed on other classes), Waylaid Crates, stack fill, closing the loot window, the chat report and emptying the corpse for skinning
 - always/never list counts and a Clear button
+
+Settings are shared by all your characters. Tick *Own settings for this character* and the character
+gets its own copy of everything in the window, the lists and the on/off switch included; the others
+keep the shared settings. Unticking returns it to the shared settings and keeps the copy for the
+next time.
 
 Slash commands:
 
